@@ -12,6 +12,7 @@ from pillow_heif import register_heif_opener
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger(__name__)
 
+
 def convert_single_file(heic_path: str, jpg_path: str, output_quality: int, resize: Optional[Tuple[int, int]] = None) -> Tuple[str, bool, float]:
     """
     Convert a single HEIC file to JPG format with optional resizing.
@@ -206,6 +207,7 @@ def convert_heic_to_jpg(
         "failed_files": failed_files
     }
 
+
 def main():
     """Main function to parse arguments and run the conversion."""
     parser = argparse.ArgumentParser(
@@ -276,6 +278,7 @@ Example usage:
         return 0
     
     return 0
+
 
 if __name__ == "__main__":
     exit(main())
