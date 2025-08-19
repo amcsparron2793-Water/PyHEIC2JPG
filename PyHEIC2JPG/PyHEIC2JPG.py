@@ -14,7 +14,7 @@ class PyHEIC2JPG:
     def __init__(self, heic_path: str, **kwargs):
         logging.basicConfig(level=logging.INFO, format='%(message)s')
         self.logger = logging.getLogger(__name__)
-        
+
         self.heic_path = heic_path
         self.output_quality = kwargs.get('output_quality', 90)
         self.resize = kwargs.get('resize', None)
@@ -22,6 +22,34 @@ class PyHEIC2JPG:
         self.recursive = kwargs.get('recursive', False)
         self.delete_originals = kwargs.get('delete_originals', False)
         self.max_workers = kwargs.get('max_workers', 4)
+
+    @classmethod
+    def from_parser(cls):
+        parser = setup_parser()
+
+        # If no arguments provided, print help message
+        try:
+            args = parser.parse_args()
+        except SystemExit:
+            print(parser.format_help())
+            exit()
+
+        # Parse resize option if provided
+        resize = None
+        if args.resize:
+            try:
+                width, height = map(int, args.resize.lower().split('x'))
+                resize = (width, height)
+            except ValueError:
+                # logger.error("Invalid resize format. Use WIDTHxHEIGHT (e.g., 1920x1080).")
+                exit(1)
+        return cls(args.heic_dir,
+                   output_quality=args.quality,
+                   max_workers=args.workers,
+                   output_dir=args.output,
+                   recursive=args.recursive,
+                   resize=resize,
+                   delete_originals=args.delete_originals)
 
     def convert_single_file(self, jpg_out_path) -> Tuple[str, bool, float]:
         """
@@ -42,22 +70,22 @@ class PyHEIC2JPG:
                 # Resize image if specified
                 if self.resize:
                     image = image.resize(self.resize, Image.LANCZOS)
-                
+
                 # Automatically handle and preserve EXIF metadata
                 exif_data = image.info.get("exif")
                 image.save(jpg_out_path, "JPEG", quality=self.output_quality, exif=exif_data, optimize=True)
-                
+
                 # Preserve the original access and modification timestamps
                 heic_stat = os.stat(self.heic_path)
                 os.utime(jpg_out_path, (heic_stat.st_atime, heic_stat.st_mtime))
-                
+
                 processing_time = time.time() - start_time
                 return self.heic_path, True, processing_time  # Successful conversion
         except (UnidentifiedImageError, FileNotFoundError, OSError) as e:
             self.logger.error("Error converting '%s': %s", self.heic_path, e)
             processing_time = time.time() - start_time
             return self.heic_path, False, processing_time  # Failed conversion
-    
+
     @staticmethod
     def find_heic_files(directory: str, recursive: bool = False) -> List[str]:
         """
@@ -71,7 +99,7 @@ class PyHEIC2JPG:
             - list: List of paths to HEIC files.
         """
         heic_files = []
-        
+
         if recursive:
             for root, _, files in os.walk(directory):
                 for file in files:
@@ -79,11 +107,11 @@ class PyHEIC2JPG:
                         heic_files.append(os.path.join(root, file))
         else:
             heic_files = [
-                os.path.join(directory, file) 
-                for file in os.listdir(directory) 
+                os.path.join(directory, file)
+                for file in os.listdir(directory)
                 if file.lower().endswith(('.heic', '.heif'))
             ]
-        
+
         return heic_files
 
     def convert_heic_to_jpg(self) -> Dict:
@@ -104,17 +132,17 @@ class PyHEIC2JPG:
         """
         start_time = time.time()
         register_heif_opener()
-    
+
         if not os.path.isdir(self.heic_path):
             self.logger.error("Directory '%s' does not exist.", self.heic_path)
             return {"status": "error", "message": f"Directory '{self.heic_path}' does not exist."}
-    
+
         # Define output directory
         if self.output_dir is None:
             jpg_dir = os.path.join(self.heic_path, "ConvertedFiles")
         else:
             jpg_dir = self.output_dir
-            
+
         # Create output directory if it doesn't exist
         if os.path.exists(jpg_dir):
             user_input = input(f"Existing output folder '{jpg_dir}' detected. Delete and proceed? (y/n): ")
@@ -123,17 +151,17 @@ class PyHEIC2JPG:
                 return {"status": "aborted", "message": "User aborted conversion."}
             else:
                 shutil.rmtree(jpg_dir)
-        
+
         os.makedirs(jpg_dir, exist_ok=True)
-    
+
         # Get all HEIC files in the specified directory
         heic_files = self.find_heic_files(self.heic_path, recursive=self.recursive)
         total_files = len(heic_files)
-    
+
         if total_files == 0:
             self.logger.info("No HEIC files found in the directory.")
             return {"status": "completed", "files_converted": 0, "message": "No HEIC files found."}
-    
+
         # Prepare file paths for conversion
         tasks = []
         for heic_path in heic_files:
@@ -146,37 +174,37 @@ class PyHEIC2JPG:
             else:
                 file_name = os.path.basename(heic_path)
                 jpg_path = os.path.join(jpg_dir, os.path.splitext(file_name)[0] + ".jpg")
-    
+
             # Skip conversion if the JPG already exists
             if os.path.exists(jpg_path):
                 self.logger.info("Skipping '%s' as the JPG already exists.", os.path.basename(heic_path))
                 continue
-    
+
             tasks.append((heic_path, jpg_path))
-    
+
         # Convert HEIC files to JPG in parallel using ThreadPoolExecutor
         num_converted = 0
         failed_files = []
         total_processing_time = 0.0
-        
+
         if not tasks:
             self.logger.info("No new files to convert.")
             return {"status": "completed", "files_converted": 0, "message": "No new files to convert."}
-        
+
         print(f"Converting {len(tasks)} HEIC files to JPG...")
-        
+
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             future_to_file = {
                 executor.submit(self.convert_single_file, jpg_path): heic_path
                 for heic_path, jpg_path in tasks
             }
-    
+
             for future in as_completed(future_to_file):
                 heic_file = future_to_file[future]
                 try:
                     heic_path, success, proc_time = future.result()
                     total_processing_time += proc_time
-                    
+
                     if success:
                         num_converted += 1
                         # Delete original if requested
@@ -184,23 +212,23 @@ class PyHEIC2JPG:
                             os.remove(heic_path)
                     else:
                         failed_files.append(os.path.basename(heic_path))
-                    
+
                     # Display progress
                     progress = int((num_converted / len(tasks)) * 100)
                     print(f"Conversion progress: {progress}% ({num_converted}/{len(tasks)})", end="\r", flush=True)
                 except Exception as e:
                     self.logger.error("Error occurred during conversion of '%s': %s", heic_file, e)
                     failed_files.append(os.path.basename(heic_file))
-    
+
         total_time = time.time() - start_time
         avg_time_per_file = total_processing_time / len(tasks) if tasks else 0
-        
+
         # Print summary
         print(f"\nConversion completed in {total_time:.2f} seconds.")
         print(f"Successfully converted: {num_converted}/{len(tasks)} files.")
         if failed_files:
             print(f"Failed to convert {len(failed_files)} files.")
-            
+
         return {
             "status": "completed",
             "files_converted": num_converted,
@@ -211,8 +239,7 @@ class PyHEIC2JPG:
         }
 
 
-def main():
-    """Main function to parse arguments and run the conversion."""
+def setup_parser():
     parser = argparse.ArgumentParser(
         description="Converts HEIC/HEIF images to JPG format.",
         usage="%(prog)s [options] <heic_directory>",
@@ -220,9 +247,9 @@ def main():
     )
 
     parser.add_argument("heic_dir", type=str, help="Path to the directory containing HEIC images.")
-    parser.add_argument("-q", "--quality", type=int, default=90, 
+    parser.add_argument("-q", "--quality", type=int, default=90,
                         help="Output JPG image quality (1-100). Default is 90.")
-    parser.add_argument("-w", "--workers", type=int, default=4, 
+    parser.add_argument("-w", "--workers", type=int, default=4,
                         help="Number of parallel workers for conversion. Default is 4.")
     parser.add_argument("-o", "--output", type=str, default=None,
                         help="Custom output directory. Default is 'ConvertedFiles' in the source directory.")
@@ -236,11 +263,17 @@ def main():
                         help="Enable verbose logging.")
 
     parser.epilog = """
-Example usage:
-  %(prog)s /path/to/your/heic/images -q 90 -w 8
-  %(prog)s /path/to/your/heic/images --resize 1920x1080 -o /custom/output/path
-"""
+            Example usage:
+              %(prog)s /path/to/your/heic/images -q 90 -w 8
+              %(prog)s /path/to/your/heic/images --resize 1920x1080 -o /custom/output/path
+            """
+    return parser
 
+
+def main():
+    """Main function to parse arguments and run the conversion."""
+
+    parser = setup_parser()
     # If no arguments provided, print help message
     try:
         args = parser.parse_args()
@@ -249,10 +282,10 @@ Example usage:
         exit()
 
     # Set verbose logging if requested
-    if args.verbose:
-        #logger.setLevel(logging.DEBUG),
-        ...
-    
+    #if args.verbose:
+    #logger.setLevel(logging.DEBUG),
+    #...
+
     # Parse resize option if provided
     resize = None
     if args.resize:
@@ -262,25 +295,26 @@ Example usage:
         except ValueError:
             #logger.error("Invalid resize format. Use WIDTHxHEIGHT (e.g., 1920x1080).")
             exit(1)
-    
+
     # Convert HEIC to JPG with parallel processing
-    result = convert_heic_to_jpg(
-        args.heic_dir, 
-        args.quality, 
-        args.workers,
-        args.output,
-        args.recursive,
-        resize,
-        args.delete_originals
+    converter = PyHEIC2JPG(
+        args.heic_dir,
+        output_quality=args.quality,
+        max_workers=args.workers,
+        output_dir=args.output,
+        recursive=args.recursive,
+        resize=resize,
+        delete_originals=args.delete_originals
     )
-    
+    result = converter.convert_heic_to_jpg()
+
     if result["status"] == "error":
         print(f"Error: {result['message']}")
         return 1
     elif result["status"] == "aborted":
         print(f"Aborted: {result['message']}")
         return 0
-    
+
     return 0
 
 
